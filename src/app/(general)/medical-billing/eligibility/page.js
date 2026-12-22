@@ -8,7 +8,7 @@ import crmInstance from '@/utils/crmInstance'
 import Spinner from '@/components/shared/Spinner'
 import PermissionGuard from '@/components/shared/PermissionGuard'
 import { usePermissions } from '@/hooks/usePermissions'
-import { formatDateTime } from '@/utils/formatDate'
+import { formatDate, formatDateTime, toInputDate } from '@/utils/formatDate'
 
 const STATUS_BADGE = { checked: 'success', not_configured: 'secondary', error: 'danger' }
 
@@ -27,9 +27,16 @@ const page = () => {
     const [payerId, setPayerId] = useState('')
     const [verificationMode, setVerificationMode] = useState('auto') // 'auto' | 'eligible' | 'not_eligible'
     const [planName, setPlanName] = useState('')
+    const [planType, setPlanType] = useState('')
+    const [planDate, setPlanDate] = useState('')
     const [notes, setNotes] = useState('')
     const [submitting, setSubmitting] = useState(false)
     const [formError, setFormError] = useState('')
+
+    // Edit modal state for existing eligibility check
+    const [editingCheck, setEditingCheck] = useState(null)
+    const [editForm, setEditForm] = useState({ plan_name: '', plan_type: '', plan_date: '', notes: '' })
+    const [savingEdit, setSavingEdit] = useState(false)
 
     const fetchChecks = async () => {
         try {
@@ -79,14 +86,15 @@ const page = () => {
         try {
             const payload = {
                 payer_id: payerId || null,
+                plan_name: planName.trim() || null,
+                plan_type: planType.trim() || null,
+                plan_date: planDate || null,
                 notes: notes || null,
             }
             if (verificationMode === 'eligible') {
                 payload.eligible = true
-                payload.plan_name = planName.trim() || null
             } else if (verificationMode === 'not_eligible') {
                 payload.eligible = false
-                payload.plan_name = planName.trim() || null
             }
 
             const response = await crmInstance.post(`/medical-billing/patients/${patientId}/eligibility-checks`, payload)
@@ -95,6 +103,8 @@ const page = () => {
             setPayerId('')
             setVerificationMode('auto')
             setPlanName('')
+            setPlanType('')
+            setPlanDate('')
             setNotes('')
             setShowForm(false)
 
@@ -118,36 +128,40 @@ const page = () => {
         }
     }
 
-    const handleEditCheckNote = async (check) => {
-        const { value: text } = await Swal.fire({
-            title: 'Eligibility Note',
-            input: 'textarea',
-            inputLabel: `Notes for ${check.patient ? check.patient.first_name + ' ' + check.patient.last_name : 'Patient'}`,
-            inputValue: check.notes || '',
-            inputPlaceholder: 'Enter verification remarks or eligibility notes...',
-            showCancelButton: true,
-            confirmButtonText: 'Save Note',
-            inputAttributes: {
-                maxlength: 5000,
-            },
+    const openEditModal = (check) => {
+        setEditingCheck(check)
+        setEditForm({
+            plan_name: check.plan_name || '',
+            plan_type: check.plan_type || '',
+            plan_date: toInputDate(check.plan_date),
+            notes: check.notes || '',
         })
+    }
 
-        if (text !== undefined) {
-            try {
-                const response = await crmInstance.put(`/medical-billing/eligibility-checks/${check.id}/notes`, {
-                    notes: text.trim() || null,
-                })
-                setChecks(prev => prev.map(c => c.id === check.id ? { ...c, notes: response.data.notes } : c))
-                Swal.fire({
-                    title: 'Saved',
-                    text: 'Eligibility note has been updated.',
-                    icon: 'success',
-                    timer: 1500,
-                    showConfirmButton: false,
-                })
-            } catch (err) {
-                Swal.fire('Error', err.response?.data?.message || 'Failed to update note.', 'error')
-            }
+    const handleSaveEdit = async (e) => {
+        e.preventDefault()
+        if (!editingCheck) return
+        setSavingEdit(true)
+        try {
+            const response = await crmInstance.put(`/medical-billing/eligibility-checks/${editingCheck.id}`, {
+                plan_name: editForm.plan_name.trim() || null,
+                plan_type: editForm.plan_type.trim() || null,
+                plan_date: editForm.plan_date || null,
+                notes: editForm.notes.trim() || null,
+            })
+            setChecks(prev => prev.map(c => c.id === editingCheck.id ? { ...c, ...response.data } : c))
+            setEditingCheck(null)
+            Swal.fire({
+                title: 'Saved',
+                text: 'Eligibility plan details updated.',
+                icon: 'success',
+                timer: 1500,
+                showConfirmButton: false,
+            })
+        } catch (err) {
+            Swal.fire('Error', err.response?.data?.message || 'Failed to update eligibility check.', 'error')
+        } finally {
+            setSavingEdit(false)
         }
     }
 
@@ -194,17 +208,23 @@ const page = () => {
                                                     <option value="not_eligible">Manual — Not Eligible (Inactive)</option>
                                                 </select>
                                             </div>
-                                            {verificationMode !== 'auto' && (
-                                                <div className="col-md-3">
-                                                    <label className="form-label">Plan Name</label>
-                                                    <input type="text" className="form-control" placeholder="e.g. PPO Gold" value={planName} onChange={(e) => setPlanName(e.target.value)} disabled={submitting} />
-                                                </div>
-                                            )}
-                                            <div className={verificationMode !== 'auto' ? 'col-md-10' : 'col-md-2'}>
+                                            <div className="col-md-3">
+                                                <label className="form-label">Plan Name</label>
+                                                <input type="text" className="form-control" placeholder="e.g. PPO Gold" value={planName} onChange={(e) => setPlanName(e.target.value)} disabled={submitting} />
+                                            </div>
+                                            <div className="col-md-3">
+                                                <label className="form-label">Plan Type</label>
+                                                <input type="text" className="form-control" placeholder="e.g. PPO, HMO, Medicare" value={planType} onChange={(e) => setPlanType(e.target.value)} disabled={submitting} />
+                                            </div>
+                                            <div className="col-md-3">
+                                                <label className="form-label">Plan Date</label>
+                                                <input type="date" className="form-control" value={planDate} onChange={(e) => setPlanDate(e.target.value)} disabled={submitting} />
+                                            </div>
+                                            <div className="col-md-4">
                                                 <label className="form-label">Notes</label>
                                                 <input type="text" className="form-control" placeholder="Verification remarks..." value={notes} onChange={(e) => setNotes(e.target.value)} disabled={submitting} />
                                             </div>
-                                            <div className={verificationMode !== 'auto' ? 'col-md-2' : 'col-md-1'}>
+                                            <div className="col-md-2">
                                                 <button type="submit" className="btn btn-primary w-100" disabled={submitting || !patientId}>
                                                     {submitting ? <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> : (verificationMode === 'auto' ? 'Run' : 'Save')}
                                                 </button>
@@ -234,15 +254,18 @@ const page = () => {
                                                 <th>Checked By</th>
                                                 <th>Status</th>
                                                 <th>Eligible</th>
-                                                <th>Plan</th>
+                                                <th>Plan Name</th>
+                                                <th>Plan Type</th>
+                                                <th>Plan Date</th>
                                                 <th>Notes</th>
+                                                <th className="text-end">Actions</th>
                                             </tr>
                                         </thead>
                                         <tbody>
                                             {loading ? (
-                                                <tr><td colSpan="8" className="text-center py-4"><Spinner label="Loading eligibility checks..." variant="spinner" /></td></tr>
+                                                <tr><td colSpan="11" className="text-center py-4"><Spinner label="Loading eligibility checks..." variant="spinner" /></td></tr>
                                             ) : checks.length === 0 ? (
-                                                <tr><td colSpan="8" className="text-center py-4">No eligibility checks recorded yet.</td></tr>
+                                                <tr><td colSpan="11" className="text-center py-4">No eligibility checks recorded yet.</td></tr>
                                             ) : (
                                                 checks.map((c) => (
                                                     <tr key={c.id}>
@@ -263,20 +286,22 @@ const page = () => {
                                                             )}
                                                         </td>
                                                         <td>{c.plan_name || '—'}</td>
+                                                        <td>{c.plan_type || '—'}</td>
+                                                        <td>{c.plan_date ? formatDate(c.plan_date) : '—'}</td>
                                                         <td>
-                                                            <div className="d-flex align-items-center gap-1">
-                                                                <span className="text-truncate" style={{ maxWidth: 160 }} title={c.notes || ''}>
-                                                                    {c.notes || <span className="text-muted">—</span>}
-                                                                </span>
-                                                                <button
-                                                                    type="button"
-                                                                    className="btn btn-sm btn-link p-0 text-muted ms-1"
-                                                                    title={c.notes ? 'Edit note' : 'Add note'}
-                                                                    onClick={() => handleEditCheckNote(c)}
-                                                                >
-                                                                    <FiEdit3 size={13} />
-                                                                </button>
-                                                            </div>
+                                                            <span className="d-inline-block text-truncate" style={{ maxWidth: 160 }} title={c.notes || ''}>
+                                                                {c.notes || <span className="text-muted">—</span>}
+                                                            </span>
+                                                        </td>
+                                                        <td className="text-end">
+                                                            <button
+                                                                type="button"
+                                                                className="avatar-text avatar-md ms-auto"
+                                                                title="Edit Plan Details & Notes"
+                                                                onClick={() => openEditModal(c)}
+                                                            >
+                                                                <FiEdit3 size={14} />
+                                                            </button>
                                                         </td>
                                                     </tr>
                                                 ))
@@ -289,6 +314,80 @@ const page = () => {
                     </div>
                 </div>
             </div>
+
+            {editingCheck && (
+                <>
+                    <div className="modal fade show" style={{ display: 'block' }} tabIndex="-1">
+                        <div className="modal-dialog modal-dialog-centered">
+                            <div className="modal-content">
+                                <div className="modal-header">
+                                    <h5 className="modal-title">Edit Eligibility Plan Details</h5>
+                                    <button type="button" className="btn-close" onClick={() => setEditingCheck(null)} disabled={savingEdit} />
+                                </div>
+                                <form onSubmit={handleSaveEdit}>
+                                    <div className="modal-body">
+                                        <p className="text-muted small mb-3">
+                                            Patient: <strong>{editingCheck.patient ? `${editingCheck.patient.first_name} ${editingCheck.patient.last_name}` : 'N/A'}</strong>
+                                        </p>
+                                        <div className="mb-3">
+                                            <label className="form-label">Plan Name</label>
+                                            <input
+                                                type="text"
+                                                className="form-control"
+                                                placeholder="e.g. PPO Gold, Medicare Part B"
+                                                value={editForm.plan_name}
+                                                onChange={(e) => setEditForm(prev => ({ ...prev, plan_name: e.target.value }))}
+                                                disabled={savingEdit}
+                                            />
+                                        </div>
+                                        <div className="mb-3">
+                                            <label className="form-label">Plan Type</label>
+                                            <input
+                                                type="text"
+                                                className="form-control"
+                                                placeholder="e.g. PPO, HMO, EPO, Medicare, Medicaid"
+                                                value={editForm.plan_type}
+                                                onChange={(e) => setEditForm(prev => ({ ...prev, plan_type: e.target.value }))}
+                                                disabled={savingEdit}
+                                            />
+                                        </div>
+                                        <div className="mb-3">
+                                            <label className="form-label">Plan Date</label>
+                                            <input
+                                                type="date"
+                                                className="form-control"
+                                                value={editForm.plan_date}
+                                                onChange={(e) => setEditForm(prev => ({ ...prev, plan_date: e.target.value }))}
+                                                disabled={savingEdit}
+                                            />
+                                        </div>
+                                        <div className="mb-0">
+                                            <label className="form-label">Notes</label>
+                                            <textarea
+                                                className="form-control"
+                                                rows={3}
+                                                placeholder="Verification remarks or eligibility notes..."
+                                                value={editForm.notes}
+                                                onChange={(e) => setEditForm(prev => ({ ...prev, notes: e.target.value }))}
+                                                disabled={savingEdit}
+                                            />
+                                        </div>
+                                    </div>
+                                    <div className="modal-footer">
+                                        <button type="button" className="btn btn-outline-secondary" onClick={() => setEditingCheck(null)} disabled={savingEdit}>
+                                            Cancel
+                                        </button>
+                                        <button type="submit" className="btn btn-primary" disabled={savingEdit}>
+                                            {savingEdit ? 'Saving...' : 'Save Changes'}
+                                        </button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                    <div className="modal-backdrop fade show"></div>
+                </>
+            )}
         </PermissionGuard>
     )
 }

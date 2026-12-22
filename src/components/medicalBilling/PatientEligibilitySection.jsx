@@ -3,7 +3,7 @@ import React, { useState, useEffect, useCallback } from 'react'
 import { FiCheckCircle, FiAlertCircle, FiClock, FiShield, FiEdit3 } from 'react-icons/fi'
 import Swal from 'sweetalert2'
 import crmInstance from '@/utils/crmInstance'
-import { formatDateTime } from '@/utils/formatDate'
+import { formatDate, formatDateTime, toInputDate } from '@/utils/formatDate'
 
 export const getEligibilityMeta = (check) => {
     if (!check) {
@@ -122,9 +122,44 @@ const PatientEligibilitySection = ({
         eligible: 'true',
         payer_id: primaryInsurance?.payer_id || '',
         plan_name: '',
+        plan_type: '',
+        plan_date: '',
         notes: '',
     })
     const [savingManual, setSavingManual] = useState(false)
+
+    // In-place plan details editing (plan_name, plan_type, plan_date)
+    const [editingPlanCheckId, setEditingPlanCheckId] = useState(null)
+    const [planDraft, setPlanDraft] = useState({ plan_name: '', plan_type: '', plan_date: '' })
+    const [savingPlan, setSavingPlan] = useState(false)
+
+    const handleSavePlanDetails = async (checkId) => {
+        if (!checkId) return
+        setSavingPlan(true)
+        try {
+            const { data } = await crmInstance.put(`/medical-billing/eligibility-checks/${checkId}`, {
+                plan_name: planDraft.plan_name.trim() || null,
+                plan_type: planDraft.plan_type.trim() || null,
+                plan_date: planDraft.plan_date || null,
+            })
+            setChecks(prev => prev.map(c => c.id === checkId ? { ...c, ...data } : c))
+            setEditingPlanCheckId(null)
+            if (onChecked) {
+                onChecked(data)
+            }
+            Swal.fire({
+                title: 'Plan Details Saved',
+                text: 'Eligibility plan details updated successfully.',
+                icon: 'success',
+                timer: 1500,
+                showConfirmButton: false,
+            })
+        } catch (err) {
+            Swal.fire('Error', err.response?.data?.message || 'Failed to save plan details.', 'error')
+        } finally {
+            setSavingPlan(false)
+        }
+    }
 
     // In-place eligibility note editing
     const [editingNoteCheckId, setEditingNoteCheckId] = useState(null)
@@ -271,6 +306,8 @@ const PatientEligibilitySection = ({
                 payer_id: manualForm.payer_id || selectedPayerId || primaryInsurance?.payer_id || null,
                 eligible: manualForm.eligible === 'true',
                 plan_name: manualForm.plan_name.trim() || null,
+                plan_type: manualForm.plan_type.trim() || null,
+                plan_date: manualForm.plan_date || null,
                 notes: manualForm.notes.trim() || null,
             }
             const response = await crmInstance.post(
@@ -280,7 +317,7 @@ const PatientEligibilitySection = ({
             const newCheck = response.data
             setChecks(prev => [newCheck, ...prev.filter(c => c.id !== newCheck.id)])
             setShowManualForm(false)
-            setManualForm(prev => ({ ...prev, plan_name: '', notes: '' }))
+            setManualForm(prev => ({ ...prev, plan_name: '', plan_type: '', plan_date: '', notes: '' }))
 
             if (onChecked) {
                 onChecked(newCheck)
@@ -402,7 +439,7 @@ const PatientEligibilitySection = ({
                             </select>
                         </div>
 
-                        <div className="col-md-3">
+                        <div className="col-md-4">
                             <label className="form-label small mb-1">Plan Name</label>
                             <input
                                 type="text"
@@ -414,7 +451,30 @@ const PatientEligibilitySection = ({
                             />
                         </div>
 
-                        <div className="col-md-3">
+                        <div className="col-md-4">
+                            <label className="form-label small mb-1">Plan Type</label>
+                            <input
+                                type="text"
+                                className="form-control form-control-sm"
+                                placeholder="e.g. PPO, HMO, EPO, Medicare, Medicaid"
+                                value={manualForm.plan_type}
+                                onChange={(e) => setManualForm(prev => ({ ...prev, plan_type: e.target.value }))}
+                                disabled={savingManual}
+                            />
+                        </div>
+
+                        <div className="col-md-4">
+                            <label className="form-label small mb-1">Plan Date</label>
+                            <input
+                                type="date"
+                                className="form-control form-control-sm"
+                                value={manualForm.plan_date}
+                                onChange={(e) => setManualForm(prev => ({ ...prev, plan_date: e.target.value }))}
+                                disabled={savingManual}
+                            />
+                        </div>
+
+                        <div className="col-md-6">
                             <label className="form-label small mb-1">Verification Notes</label>
                             <input
                                 type="text"
@@ -514,6 +574,101 @@ const PatientEligibilitySection = ({
                             </div>
                         )}
                     </div>
+
+                    {/* Plan Details Section (Plan Name, Plan Type, Plan Date) */}
+                    {latestCheck && (
+                        <div className="col-12 mt-2 pt-2 border-top">
+                            <div className="d-flex justify-content-between align-items-center mb-2">
+                                <span className="text-muted small fw-semibold">Plan Details:</span>
+                                {editingPlanCheckId !== latestCheck.id && (
+                                    <button
+                                        type="button"
+                                        className="btn btn-sm btn-link p-0 text-decoration-none"
+                                        onClick={() => {
+                                            setEditingPlanCheckId(latestCheck.id)
+                                            setPlanDraft({
+                                                plan_name: latestCheck.plan_name || '',
+                                                plan_type: latestCheck.plan_type || '',
+                                                plan_date: toInputDate(latestCheck.plan_date),
+                                            })
+                                        }}
+                                    >
+                                        <FiEdit3 className="me-1" size={12} />
+                                        Edit Plan Details
+                                    </button>
+                                )}
+                            </div>
+                            {editingPlanCheckId === latestCheck.id ? (
+                                <div className="row g-2 align-items-end">
+                                    <div className="col-md-4">
+                                        <label className="form-label small mb-1">Plan Name</label>
+                                        <input
+                                            type="text"
+                                            className="form-control form-control-sm"
+                                            placeholder="e.g. PPO Gold"
+                                            value={planDraft.plan_name}
+                                            onChange={(e) => setPlanDraft(prev => ({ ...prev, plan_name: e.target.value }))}
+                                            disabled={savingPlan}
+                                        />
+                                    </div>
+                                    <div className="col-md-4">
+                                        <label className="form-label small mb-1">Plan Type</label>
+                                        <input
+                                            type="text"
+                                            className="form-control form-control-sm"
+                                            placeholder="e.g. PPO, HMO, Medicare"
+                                            value={planDraft.plan_type}
+                                            onChange={(e) => setPlanDraft(prev => ({ ...prev, plan_type: e.target.value }))}
+                                            disabled={savingPlan}
+                                        />
+                                    </div>
+                                    <div className="col-md-4">
+                                        <label className="form-label small mb-1">Plan Date</label>
+                                        <input
+                                            type="date"
+                                            className="form-control form-control-sm"
+                                            value={planDraft.plan_date}
+                                            onChange={(e) => setPlanDraft(prev => ({ ...prev, plan_date: e.target.value }))}
+                                            disabled={savingPlan}
+                                        />
+                                    </div>
+                                    <div className="col-12 d-flex gap-2 justify-content-end mt-2">
+                                        <button
+                                            type="button"
+                                            className="btn btn-sm btn-light"
+                                            onClick={() => setEditingPlanCheckId(null)}
+                                            disabled={savingPlan}
+                                        >
+                                            Cancel
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="btn btn-sm btn-primary"
+                                            onClick={() => handleSavePlanDetails(latestCheck.id)}
+                                            disabled={savingPlan}
+                                        >
+                                            {savingPlan ? 'Saving...' : 'Save Plan Details'}
+                                        </button>
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="row g-2 small">
+                                    <div className="col-md-4">
+                                        <span className="text-muted">Plan Name: </span>
+                                        <strong>{latestCheck.plan_name || '—'}</strong>
+                                    </div>
+                                    <div className="col-md-4">
+                                        <span className="text-muted">Plan Type: </span>
+                                        <strong>{latestCheck.plan_type || '—'}</strong>
+                                    </div>
+                                    <div className="col-md-4">
+                                        <span className="text-muted">Plan Date: </span>
+                                        <strong>{latestCheck.plan_date ? formatDate(latestCheck.plan_date) : '—'}</strong>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
 
                     {/* Eligibility Note Section */}
                     {latestCheck && (

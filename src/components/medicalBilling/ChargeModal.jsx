@@ -8,6 +8,8 @@ import { usePermissions } from '@/hooks/usePermissions'
 import { toInputDate, formatDate } from '@/utils/formatDate'
 
 const STATUS_COLORS = { draft: 'secondary', ready: 'info', billed: 'success', voided: 'danger' }
+const DX_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L']
+const normalizeDxCodes = (codes) => Array.from({ length: 12 }, (_, i) => (Array.isArray(codes) && codes[i] ? codes[i] : ''))
 
 const Field = ({ label, value }) => (
     <div className="col-md-4">
@@ -16,19 +18,44 @@ const Field = ({ label, value }) => (
     </div>
 )
 
-const emptyItem = { codeType: 'cpt', cpt_code_id: '', hcpcs_code_id: '', modifier_1: '', modifier_2: '', units: 1, charge_amount: '', diagnosis_pointer: '', place_of_service_id: '' }
+const emptyItem = {
+    codeType: 'cpt',
+    cpt_code_id: '',
+    hcpcs_code_id: '',
+    modifier_1: '',
+    modifier_2: '',
+    modifier_3: '',
+    modifier_4: '',
+    units: 1,
+    charge_amount: '',
+    diagnosis_pointer_1: '',
+    diagnosis_pointer_2: '',
+    diagnosis_pointer_3: '',
+    diagnosis_pointer_4: '',
+    place_of_service_id: '',
+}
 
-const toItemsFormState = (charge) => (charge.items || []).map(it => ({
-    codeType: it.cpt_code_id ? 'cpt' : 'hcpcs',
-    cpt_code_id: it.cpt_code_id || '',
-    hcpcs_code_id: it.hcpcs_code_id || '',
-    modifier_1: it.modifier_1 || '',
-    modifier_2: it.modifier_2 || '',
-    units: it.units,
-    charge_amount: it.charge_amount,
-    diagnosis_pointer: it.diagnosis_pointer || '',
-    place_of_service_id: it.place_of_service_id || '',
-}))
+const toItemsFormState = (charge) => (charge.items || []).map(it => {
+    const legacyPtrs = (!it.diagnosis_pointer_1 && !it.diagnosis_pointer_2 && !it.diagnosis_pointer_3 && !it.diagnosis_pointer_4 && it.diagnosis_pointer)
+        ? String(it.diagnosis_pointer).split(',').map(s => s.trim())
+        : []
+    return {
+        codeType: it.cpt_code_id ? 'cpt' : 'hcpcs',
+        cpt_code_id: it.cpt_code_id || '',
+        hcpcs_code_id: it.hcpcs_code_id || '',
+        modifier_1: it.modifier_1 || '',
+        modifier_2: it.modifier_2 || '',
+        modifier_3: it.modifier_3 || '',
+        modifier_4: it.modifier_4 || '',
+        units: it.units,
+        charge_amount: it.charge_amount,
+        diagnosis_pointer_1: it.diagnosis_pointer_1 || legacyPtrs[0] || '',
+        diagnosis_pointer_2: it.diagnosis_pointer_2 || legacyPtrs[1] || '',
+        diagnosis_pointer_3: it.diagnosis_pointer_3 || legacyPtrs[2] || '',
+        diagnosis_pointer_4: it.diagnosis_pointer_4 || legacyPtrs[3] || '',
+        place_of_service_id: it.place_of_service_id || '',
+    }
+})
 
 export default function ChargeModal({ chargeId, onClose, onSaved, initialMode = 'view' }) {
     const { hasPermission } = usePermissions()
@@ -38,29 +65,47 @@ export default function ChargeModal({ chargeId, onClose, onSaved, initialMode = 
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState('')
 
+    const [providers, setProviders] = useState([])
+    const [icd10Codes, setIcd10Codes] = useState([])
     const [cptCodes, setCptCodes] = useState([])
     const [hcpcsCodes, setHcpcsCodes] = useState([])
     const [placesOfService, setPlacesOfService] = useState([])
 
     const [dosFrom, setDosFrom] = useState('')
     const [dosTo, setDosTo] = useState('')
+    const [orderingProvider1Id, setOrderingProvider1Id] = useState('')
+    const [orderingProvider2Id, setOrderingProvider2Id] = useState('')
+    const [orderingProvider3Id, setOrderingProvider3Id] = useState('')
+    const [diagnosisCodes, setDiagnosisCodes] = useState(() => Array(12).fill(''))
     const [items, setItems] = useState([{ ...emptyItem }])
     const [isSaving, setIsSaving] = useState(false)
+
+    const syncFormFromCharge = (c) => {
+        setDosFrom(toInputDate(c.dos_from))
+        setDosTo(toInputDate(c.dos_to))
+        setOrderingProvider1Id(c.ordering_provider_1_id || '')
+        setOrderingProvider2Id(c.ordering_provider_2_id || '')
+        setOrderingProvider3Id(c.ordering_provider_3_id || '')
+        setDiagnosisCodes(normalizeDxCodes(c.diagnosis_codes))
+        setItems(toItemsFormState(c).length ? toItemsFormState(c) : [{ ...emptyItem }])
+    }
 
     const loadAll = async () => {
         try {
             setLoading(true)
-            const [chargeRes, cptRes, hcpcsRes, posRes] = await Promise.all([
+            const [chargeRes, provRes, icdRes, cptRes, hcpcsRes, posRes] = await Promise.all([
                 crmInstance.get(`/medical-billing/charges/${chargeId}`),
+                crmInstance.get('/medical-billing/providers', { params: { per_page: 500 } }),
+                crmInstance.get('/medical-billing/icd10-codes', { params: { per_page: 500 } }),
                 crmInstance.get('/medical-billing/cpt-codes', { params: { per_page: 500 } }),
                 crmInstance.get('/medical-billing/hcpcs-codes', { params: { per_page: 500 } }),
                 crmInstance.get('/medical-billing/place-of-services'),
             ])
             const c = chargeRes.data
             setCharge(c)
-            setDosFrom(toInputDate(c.dos_from))
-            setDosTo(toInputDate(c.dos_to))
-            setItems(toItemsFormState(c).length ? toItemsFormState(c) : [{ ...emptyItem }])
+            syncFormFromCharge(c)
+            setProviders(provRes.data?.data || [])
+            setIcd10Codes(icdRes.data?.data || [])
             setCptCodes(cptRes.data?.data || [])
             setHcpcsCodes(hcpcsRes.data?.data || [])
             setPlacesOfService(posRes.data?.data || [])
@@ -77,29 +122,25 @@ export default function ChargeModal({ chargeId, onClose, onSaved, initialMode = 
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [chargeId])
 
+    const updateDiagnosisCode = (index, value) => {
+        setDiagnosisCodes(prev => prev.map((code, i) => (i === index ? value : code)))
+    }
+
     const updateItem = (index, field, value) => {
-        setItems(prev => prev.map((it, i) => i === index ? { ...it, [field]: value } : it))
+        setItems(prev => prev.map((it, i) => (i === index ? { ...it, [field]: value } : it)))
     }
     const addItem = () => setItems(prev => [...prev, { ...emptyItem }])
     const removeItem = (index) => setItems(prev => prev.filter((_, i) => i !== index))
     const editTotal = items.reduce((sum, it) => sum + (Number(it.units || 0) * Number(it.charge_amount || 0)), 0)
 
     const handleEditClick = () => {
-        if (charge) {
-            setDosFrom(toInputDate(charge.dos_from))
-            setDosTo(toInputDate(charge.dos_to))
-            setItems(toItemsFormState(charge).length ? toItemsFormState(charge) : [{ ...emptyItem }])
-        }
+        if (charge) syncFormFromCharge(charge)
         setError('')
         setMode('edit')
     }
 
     const handleCancelEdit = () => {
-        if (charge) {
-            setDosFrom(toInputDate(charge.dos_from))
-            setDosTo(toInputDate(charge.dos_to))
-            setItems(toItemsFormState(charge).length ? toItemsFormState(charge) : [{ ...emptyItem }])
-        }
+        if (charge) syncFormFromCharge(charge)
         setError('')
         setMode('view')
     }
@@ -113,16 +154,31 @@ export default function ChargeModal({ chargeId, onClose, onSaved, initialMode = 
             const payload = {
                 dos_from: dosFrom,
                 dos_to: dosTo || null,
-                items: items.map(it => ({
-                    cpt_code_id: it.codeType === 'cpt' ? it.cpt_code_id : null,
-                    hcpcs_code_id: it.codeType === 'hcpcs' ? it.hcpcs_code_id : null,
-                    modifier_1: it.modifier_1 || null,
-                    modifier_2: it.modifier_2 || null,
-                    units: it.units,
-                    charge_amount: it.charge_amount,
-                    diagnosis_pointer: it.diagnosis_pointer || null,
-                    place_of_service_id: it.place_of_service_id || null,
-                })),
+                ordering_provider_1_id: orderingProvider1Id || null,
+                ordering_provider_2_id: orderingProvider2Id || null,
+                ordering_provider_3_id: orderingProvider3Id || null,
+                diagnosis_codes: diagnosisCodes.map(c => (c && c.trim() ? c.trim() : null)),
+                items: items.map(it => {
+                    const ptrs = [it.diagnosis_pointer_1, it.diagnosis_pointer_2, it.diagnosis_pointer_3, it.diagnosis_pointer_4]
+                        .map(v => (v || '').trim())
+                        .filter(Boolean)
+                    return {
+                        cpt_code_id: it.codeType === 'cpt' ? it.cpt_code_id : null,
+                        hcpcs_code_id: it.codeType === 'hcpcs' ? it.hcpcs_code_id : null,
+                        modifier_1: it.modifier_1 || null,
+                        modifier_2: it.modifier_2 || null,
+                        modifier_3: it.modifier_3 || null,
+                        modifier_4: it.modifier_4 || null,
+                        units: it.units,
+                        charge_amount: it.charge_amount,
+                        diagnosis_pointer: ptrs.length ? ptrs.join(',') : null,
+                        diagnosis_pointer_1: it.diagnosis_pointer_1 || null,
+                        diagnosis_pointer_2: it.diagnosis_pointer_2 || null,
+                        diagnosis_pointer_3: it.diagnosis_pointer_3 || null,
+                        diagnosis_pointer_4: it.diagnosis_pointer_4 || null,
+                        place_of_service_id: it.place_of_service_id || null,
+                    }
+                }),
             }
             const response = await crmInstance.put(`/medical-billing/charges/${chargeId}`, payload)
             if (response.status === 200) {
@@ -160,7 +216,15 @@ export default function ChargeModal({ chargeId, onClose, onSaved, initialMode = 
         const pos = placesOfService.find(x => String(x.id) === String(item.place_of_service_id))
         return pos ? `${pos.code} - ${pos.description}` : 'N/A'
     }
-    const modifiersLabel = (item) => [item.modifier_1, item.modifier_2].filter(Boolean).join(', ') || 'N/A'
+    const modifiersLabel = (item) => [item.modifier_1, item.modifier_2, item.modifier_3, item.modifier_4].filter(Boolean).join(', ') || 'N/A'
+    const pointersLabel = (item) => {
+        const ptrs = [item.diagnosis_pointer_1, item.diagnosis_pointer_2, item.diagnosis_pointer_3, item.diagnosis_pointer_4].filter(Boolean)
+        return ptrs.length ? ptrs.join(', ') : (item.diagnosis_pointer || 'N/A')
+    }
+    const providerName = (prov) => prov ? `${prov.first_name} ${prov.last_name}${prov.npi ? ` (NPI: ${prov.npi})` : ''}` : null
+    const filledDxCodes = (Array.isArray(charge?.diagnosis_codes) ? charge.diagnosis_codes : [])
+        .map((code, idx) => ({ idx, letter: DX_LETTERS[idx], code }))
+        .filter(d => d.code)
 
     return (
         <>
@@ -207,7 +271,24 @@ export default function ChargeModal({ chargeId, onClose, onSaved, initialMode = 
                                         <Field label="DOS From" value={formatDate(charge.dos_from)} />
                                         <Field label="DOS To" value={formatDate(charge.dos_to)} />
                                         <Field label="Total Charge" value={`$${Number(charge.total_charge).toFixed(2)}`} />
+                                        <Field label="Ordering Provider 1" value={providerName(charge.ordering_provider1)} />
+                                        <Field label="Ordering Provider 2" value={providerName(charge.ordering_provider2)} />
+                                        <Field label="Ordering Provider 3" value={providerName(charge.ordering_provider3)} />
                                     </div>
+
+                                    <hr />
+                                    <h6 className="mb-2">Diagnosis Codes (1–12)</h6>
+                                    {filledDxCodes.length > 0 ? (
+                                        <div className="d-flex flex-wrap gap-2 mb-3">
+                                            {filledDxCodes.map(d => (
+                                                <span key={d.idx} className="badge bg-soft-primary text-primary px-2 py-1">
+                                                    DX {d.idx + 1} ({d.letter}): <strong>{d.code}</strong>
+                                                </span>
+                                            ))}
+                                        </div>
+                                    ) : (
+                                        <p className="text-muted small mb-3">No diagnosis codes recorded.</p>
+                                    )}
 
                                     <hr />
                                     <h6 className="mb-3">Service Lines</h6>
@@ -216,10 +297,10 @@ export default function ChargeModal({ chargeId, onClose, onSaved, initialMode = 
                                             <thead>
                                                 <tr>
                                                     <th>Code</th>
-                                                    <th>Modifiers</th>
+                                                    <th>Modifiers (1–4)</th>
                                                     <th>Units</th>
                                                     <th>Amount</th>
-                                                    <th>Dx Ptr</th>
+                                                    <th>Dx Pointers (1–4)</th>
                                                     <th>POS</th>
                                                 </tr>
                                             </thead>
@@ -230,7 +311,7 @@ export default function ChargeModal({ chargeId, onClose, onSaved, initialMode = 
                                                         <td>{modifiersLabel(item)}</td>
                                                         <td>{item.units}</td>
                                                         <td>${Number(item.charge_amount).toFixed(2)}</td>
-                                                        <td>{item.diagnosis_pointer || 'N/A'}</td>
+                                                        <td>{pointersLabel(item)}</td>
                                                         <td>{posLabel(item)}</td>
                                                     </tr>
                                                 ))}
@@ -251,6 +332,69 @@ export default function ChargeModal({ chargeId, onClose, onSaved, initialMode = 
                                         </div>
                                     </div>
 
+                                    {/* Ordering Providers (3 dropdowns) */}
+                                    <h6 className="mb-2">Ordering Providers</h6>
+                                    <div className="row g-3 mb-4">
+                                        <div className="col-md-4">
+                                            <label className="form-label small">Ordering Provider 1</label>
+                                            <select className="form-select form-select-sm" value={orderingProvider1Id} onChange={(e) => setOrderingProvider1Id(e.target.value)} disabled={isSaving}>
+                                                <option value="">Select Ordering Provider 1</option>
+                                                {providers.map(p => (
+                                                    <option key={p.id} value={p.id}>
+                                                        {p.first_name} {p.last_name}{p.npi ? ` (NPI: ${p.npi})` : ''}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div className="col-md-4">
+                                            <label className="form-label small">Ordering Provider 2</label>
+                                            <select className="form-select form-select-sm" value={orderingProvider2Id} onChange={(e) => setOrderingProvider2Id(e.target.value)} disabled={isSaving}>
+                                                <option value="">Select Ordering Provider 2</option>
+                                                {providers.map(p => (
+                                                    <option key={p.id} value={p.id}>
+                                                        {p.first_name} {p.last_name}{p.npi ? ` (NPI: ${p.npi})` : ''}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div className="col-md-4">
+                                            <label className="form-label small">Ordering Provider 3</label>
+                                            <select className="form-select form-select-sm" value={orderingProvider3Id} onChange={(e) => setOrderingProvider3Id(e.target.value)} disabled={isSaving}>
+                                                <option value="">Select Ordering Provider 3</option>
+                                                {providers.map(p => (
+                                                    <option key={p.id} value={p.id}>
+                                                        {p.first_name} {p.last_name}{p.npi ? ` (NPI: ${p.npi})` : ''}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    </div>
+
+                                    {/* 12 Diagnosis Codes */}
+                                    <h6 className="mb-2">Diagnosis Codes (1–12)</h6>
+                                    <datalist id="icd10-code-options-modal">
+                                        {icd10Codes.map(c => (
+                                            <option key={c.id} value={c.code}>{c.code} - {c.description}</option>
+                                        ))}
+                                    </datalist>
+                                    <div className="row g-2 mb-4">
+                                        {diagnosisCodes.map((dx, idx) => (
+                                            <div key={idx} className="col-md-3 col-6">
+                                                <label className="form-label small mb-1">DX {idx + 1} ({DX_LETTERS[idx]})</label>
+                                                <input
+                                                    type="text"
+                                                    list="icd10-code-options-modal"
+                                                    className="form-control form-control-sm"
+                                                    placeholder={`ICD-10 #${idx + 1}`}
+                                                    value={dx}
+                                                    onChange={(e) => updateDiagnosisCode(idx, e.target.value)}
+                                                    disabled={isSaving}
+                                                    maxLength={20}
+                                                />
+                                            </div>
+                                        ))}
+                                    </div>
+
                                     <h6 className="mb-3">Service Lines</h6>
                                     {items.map((item, index) => (
                                         <div key={index} className="border rounded p-3 mb-3">
@@ -262,7 +406,7 @@ export default function ChargeModal({ chargeId, onClose, onSaved, initialMode = 
                                                         <option value="hcpcs">HCPCS</option>
                                                     </select>
                                                 </div>
-                                                <div className="col-md-3">
+                                                <div className="col-md-4">
                                                     <label className="form-label">Code <span className="text-danger">*</span></label>
                                                     {item.codeType === 'cpt' ? (
                                                         <select className="form-select" value={item.cpt_code_id} onChange={(e) => updateItem(index, 'cpt_code_id', e.target.value)} required disabled={isSaving}>
@@ -276,19 +420,11 @@ export default function ChargeModal({ chargeId, onClose, onSaved, initialMode = 
                                                         </select>
                                                     )}
                                                 </div>
-                                                <div className="col-md-1">
-                                                    <label className="form-label">Mod 1</label>
-                                                    <input type="text" className="form-control" value={item.modifier_1} onChange={(e) => updateItem(index, 'modifier_1', e.target.value)} disabled={isSaving} maxLength={10} />
-                                                </div>
-                                                <div className="col-md-1">
-                                                    <label className="form-label">Mod 2</label>
-                                                    <input type="text" className="form-control" value={item.modifier_2} onChange={(e) => updateItem(index, 'modifier_2', e.target.value)} disabled={isSaving} maxLength={10} />
-                                                </div>
-                                                <div className="col-md-1">
+                                                <div className="col-md-2">
                                                     <label className="form-label">Units <span className="text-danger">*</span></label>
                                                     <input type="number" step="0.01" min="0.01" className="form-control" value={item.units} onChange={(e) => updateItem(index, 'units', e.target.value)} required disabled={isSaving} />
                                                 </div>
-                                                <div className="col-md-2">
+                                                <div className="col-md-3">
                                                     <label className="form-label">Amount <span className="text-danger">*</span></label>
                                                     <input type="number" step="0.01" min="0" className="form-control" value={item.charge_amount} onChange={(e) => updateItem(index, 'charge_amount', e.target.value)} required disabled={isSaving} />
                                                 </div>
@@ -299,9 +435,23 @@ export default function ChargeModal({ chargeId, onClose, onSaved, initialMode = 
                                                         </button>
                                                     )}
                                                 </div>
-                                                <div className="col-md-4">
-                                                    <label className="form-label">Diagnosis Pointer</label>
-                                                    <input type="text" className="form-control" placeholder="e.g. A" value={item.diagnosis_pointer} onChange={(e) => updateItem(index, 'diagnosis_pointer', e.target.value)} disabled={isSaving} />
+
+                                                {/* Modifiers 1-4 */}
+                                                <div className="col-md-2 col-6">
+                                                    <label className="form-label">Mod 1</label>
+                                                    <input type="text" className="form-control" value={item.modifier_1} onChange={(e) => updateItem(index, 'modifier_1', e.target.value)} disabled={isSaving} maxLength={10} />
+                                                </div>
+                                                <div className="col-md-2 col-6">
+                                                    <label className="form-label">Mod 2</label>
+                                                    <input type="text" className="form-control" value={item.modifier_2} onChange={(e) => updateItem(index, 'modifier_2', e.target.value)} disabled={isSaving} maxLength={10} />
+                                                </div>
+                                                <div className="col-md-2 col-6">
+                                                    <label className="form-label">Mod 3</label>
+                                                    <input type="text" className="form-control" value={item.modifier_3} onChange={(e) => updateItem(index, 'modifier_3', e.target.value)} disabled={isSaving} maxLength={10} />
+                                                </div>
+                                                <div className="col-md-2 col-6">
+                                                    <label className="form-label">Mod 4</label>
+                                                    <input type="text" className="form-control" value={item.modifier_4} onChange={(e) => updateItem(index, 'modifier_4', e.target.value)} disabled={isSaving} maxLength={10} />
                                                 </div>
                                                 <div className="col-md-4">
                                                     <label className="form-label">Place of Service</label>
@@ -309,6 +459,24 @@ export default function ChargeModal({ chargeId, onClose, onSaved, initialMode = 
                                                         <option value="">Select</option>
                                                         {placesOfService.map(pos => <option key={pos.id} value={pos.id}>{pos.code} - {pos.description}</option>)}
                                                     </select>
+                                                </div>
+
+                                                {/* Diagnosis Pointers 1-4 */}
+                                                <div className="col-md-3 col-6">
+                                                    <label className="form-label">Pointer 1</label>
+                                                    <input type="text" className="form-control" placeholder="e.g. 1 / A" value={item.diagnosis_pointer_1} onChange={(e) => updateItem(index, 'diagnosis_pointer_1', e.target.value)} disabled={isSaving} maxLength={10} />
+                                                </div>
+                                                <div className="col-md-3 col-6">
+                                                    <label className="form-label">Pointer 2</label>
+                                                    <input type="text" className="form-control" placeholder="e.g. 2 / B" value={item.diagnosis_pointer_2} onChange={(e) => updateItem(index, 'diagnosis_pointer_2', e.target.value)} disabled={isSaving} maxLength={10} />
+                                                </div>
+                                                <div className="col-md-3 col-6">
+                                                    <label className="form-label">Pointer 3</label>
+                                                    <input type="text" className="form-control" placeholder="e.g. 3 / C" value={item.diagnosis_pointer_3} onChange={(e) => updateItem(index, 'diagnosis_pointer_3', e.target.value)} disabled={isSaving} maxLength={10} />
+                                                </div>
+                                                <div className="col-md-3 col-6">
+                                                    <label className="form-label">Pointer 4</label>
+                                                    <input type="text" className="form-control" placeholder="e.g. 4 / D" value={item.diagnosis_pointer_4} onChange={(e) => updateItem(index, 'diagnosis_pointer_4', e.target.value)} disabled={isSaving} maxLength={10} />
                                                 </div>
                                             </div>
                                         </div>

@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react'
 import PageHeader from '@/components/shared/pageHeader/PageHeader'
 import { useRouter } from 'next/navigation'
-import { FiEdit3, FiTrash2, FiPlus, FiCheckCircle, FiFileText } from 'react-icons/fi'
+import { FiEye, FiEdit3, FiTrash2, FiPlus, FiCheckCircle, FiFileText } from 'react-icons/fi'
 import Link from 'next/link'
 import crmInstance from '@/utils/crmInstance'
 import Swal from 'sweetalert2'
@@ -11,6 +11,7 @@ import PermissionGuard from '@/components/shared/PermissionGuard'
 import { usePermissions } from '@/hooks/usePermissions'
 import ChargeModal from '@/components/medicalBilling/ChargeModal'
 import { formatDate } from '@/utils/formatDate'
+import { encryptId } from '@/utils/encryptId'
 
 const STATUS_COLORS = { draft: 'secondary', ready: 'info', billed: 'success', voided: 'danger' }
 
@@ -168,6 +169,13 @@ const page = () => {
                                                         </td>
                                                         <td className="text-end">
                                                             <div className="hstack gap-2 justify-content-end">
+                                                                <Link
+                                                                    href={`/medical-billing/charges/view/${encryptId(c.id)}`}
+                                                                    className="avatar-text avatar-md"
+                                                                    title="View Charge Details"
+                                                                >
+                                                                    <FiEye />
+                                                                </Link>
                                                                 {hasPermission('medical_charges.manage') && c.status !== 'billed' && (
                                                                     <button type="button" className="avatar-text avatar-md" title="Validate" onClick={() => handleValidate(c)}>
                                                                         <FiCheckCircle />
